@@ -9,11 +9,12 @@ from sklearn.metrics import (
     accuracy_score,
     confusion_matrix,
     f1_score,
+    make_scorer,
     precision_score,
     recall_score,
     roc_auc_score,
 )
-from sklearn.model_selection import StratifiedKFold
+from sklearn.model_selection import StratifiedKFold, cross_validate
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -46,7 +47,7 @@ def make_logreg_pipeline(
     params = inspect.signature(LogisticRegression).parameters
     reg_kwargs = {"alpha": reg_alpha} if "alpha" in params else {"C": 1.0 / reg_alpha}
     return Pipeline(
-        steps=[
+        [
             ("scaler", StandardScaler()),
             (
                 "clf",
@@ -65,23 +66,23 @@ def tune_and_fit_baseline(
     alphas: tuple[float, ...] = (0.01, 0.1, 1.0, 10.0, 100.0),
     random_state: int = 42,
 ) -> tuple[Pipeline, float, dict[str, float]]:
+    scoring = {
+        "f1": make_scorer(f1_score, zero_division=0),
+        "roc_auc": "roc_auc",
+        "accuracy": "accuracy",
+    }
     best_alpha = alphas[0]
     best_score = (-1.0, -1.0, -1.0)
     best_cv: dict[str, float] = {}
 
     for alpha in alphas:
-        f1s, aucs, accs = [], [], []
-        for tr_idx, val_idx in cv.split(X_train, y_train):
-            pipe = make_logreg_pipeline(reg_alpha=alpha, random_state=random_state)
-            pipe.fit(X_train[tr_idx], y_train[tr_idx])
-            val_pred = pipe.predict(X_train[val_idx])
-            val_proba = pipe.predict_proba(X_train[val_idx])[:, 1]
-            m = compute_metrics(y_train[val_idx], val_pred, val_proba)
-            f1s.append(m["f1"])
-            aucs.append(m["roc_auc"])
-            accs.append(m["accuracy"])
-
-        score = (float(np.mean(f1s)), float(np.mean(aucs)), float(np.mean(accs)))
+        pipe = make_logreg_pipeline(reg_alpha=alpha, random_state=random_state)
+        res = cross_validate(pipe, X_train, y_train, cv=cv, scoring=scoring)
+        score = (
+            float(np.mean(res["test_f1"])),
+            float(np.mean(res["test_roc_auc"])),
+            float(np.mean(res["test_accuracy"])),
+        )
         if score > best_score:
             best_score = score
             best_alpha = alpha
